@@ -26,12 +26,8 @@ const ENGINES = [
   ['trellis', 'TRELLIS.2 · this PC, free'],
   ['tripo', 'Tripo · cloud, paid'],
 ];
-// On an AMD card (Vulkan) TRELLIS.2 comes first and is the default; Pixal3D is experimental there (studio/vulkan.py says why).
-const AMD_ENGINES = [
-  ['trellis', 'TRELLIS.2 · this PC, free'],
-  ['pixal3d', 'Pixal3D (experimental on AMD) · this PC, free'],
-  ['tripo', 'Tripo · cloud, paid'],
-];
+// On an AMD card (Vulkan) Pixal3D is not available yet (studio/vulkan.py).
+const AMD_ENGINES = ENGINES.filter(e => e[0] !== 'pixal3d');
 const RIGGERS = [
   ['skintokens', 'SkinTokens · this PC, free'],
   ['mixamo', 'Mixamo · website, free'],
@@ -295,24 +291,21 @@ export function mountToolbox(el, { dispatch, files, isWindow = false }) {
     } else if (isLocal(s.engine) && amd) {
       // AMD cards: trellis.cpp on Vulkan. One picture, trellis.cpp's own triangle budget, and a long wait on an 8 GB card.
       const min = amd.minutes || {};
-      // Pixal3D has no Draft on AMD (studio/vulkan.py says why): only Standard and High are shown for it.
-      const pix = s.engine === 'pixal3d';
-      const details = [['draft', 'Draft', '512 grid, about 150,000 triangles, 1K texture'], ['standard', 'Standard', '1024 grid, about 300,000 triangles, 2K texture'], ['high', 'High', '1024 grid, about 300,000 triangles, 4K texture']].filter(d => !(pix && d[0] === 'draft'));
-      make = `<label class="l">Detail</label>${seg(details, pix && s.quality === 'draft' ? 'standard' : s.quality, v => `data-a="set" data-n="quality" data-v="${v}"`)}
+      const details = [['draft', 'Draft', '512 grid, about 150,000 triangles, 1K texture'], ['standard', 'Standard', '1024 grid, about 300,000 triangles, 2K texture'], ['high', 'High', '1024 grid, about 300,000 triangles, 4K texture']];
+      make = `<label class="l">Detail</label>${seg(details, s.quality, v => `data-a="set" data-n="quality" data-v="${v}"`)}
         <button class="go" data-a="generate"${busy}>Generate 3D model · free</button>${autoButton(busy)}
         ${amd.advice && s.quality !== 'draft' ? `<div class="note care">${icon('alert', 12)}${esc(amd.advice)}</div>` : ''}
-        <div class="note">${s.source === 'four' ? 'On this AMD card only the front picture is used. ' : ''}${pix ? 'Pixal3D has no Draft on AMD cards. ' : ''}Runs on your AMD graphics card through Vulkan, so nothing leaves this PC. Slow: about ${min['512'] || 30} minutes at Draft and ${min['1024'] || 45} at Standard on an 8 GB card. Reduce polygons below makes it lighter.</div>`;
+        <div class="note">${s.source === 'four' ? 'On this AMD card only the front picture is used. ' : ''}Runs on your AMD graphics card through Vulkan, so nothing leaves this PC. Slow: about ${min['512'] || 30} minutes at Draft and ${min['1024'] || 45} at Standard on an 8 GB card. Reduce polygons below makes it lighter.</div>`;
     } else if (isLocal(s.engine)) {
       make = `<label class="l">Detail</label>${seg([['draft', 'Draft', 'About 60,000 triangles, 1K textures'], ['standard', 'Standard', 'About 200,000 triangles, 2K textures'], ['high', 'High', 'About 500,000 triangles, 4K textures']], s.quality, v => `data-a="set" data-n="quality" data-v="${v}"`)}
         <button class="go" data-a="generate"${busy}>Generate 3D model · free</button>${autoButton(busy)}
         <div class="note">${s.source === 'four' && s.engine === 'trellis' ? 'TRELLIS.2 uses only the front picture; Pixal3D uses all the views. ' : ''}Runs on your graphics card, so nothing leaves this PC. About a minute; the first one after a restart takes longer.</div>`;
     } else {
-      make = setupBox(amd && s.engine === 'pixal3d' ? 'pixal3d' : '3d');
+      make = setupBox('3d');
     }
     out += sec('Make a model from pictures',
       seg([['one', 'One picture'], ['four', 'Four views']], s.source, v => `data-a="source" data-v="${v}"`) + slots + picMaker() +
-      `<label class="l">Engine</label>${select('engine', amd ? AMD_ENGINES : here(ENGINES), s.engine)}` +
-      (amd && amd.experimental && amd.experimental[s.engine] ? `<div class="note care">${icon('alert', 12)}${esc(amd.experimental[s.engine])}</div>` : '') + make);
+      `<label class="l">Engine</label>${select('engine', amd ? AMD_ENGINES : here(ENGINES), s.engine)}` + make);
     out += sec('Open a file',
       `<div class="btns"><button class="btn" data-a="open-file">Open .glb .fbx .obj…</button></div>
        <div class="note">Or drop it anywhere on the 3D view.</div>`);
@@ -359,9 +352,7 @@ export function mountToolbox(el, { dispatch, files, isWindow = false }) {
     if (amd && !l.parts[part]) { // bones, motions from words and effect videos need CUDA
       return `<div class="note care">${icon('alert', 12)}${esc((amd.unavailable || {})[part] || 'This is not available on AMD graphics cards yet.')}</div>`;
     }
-    // On AMD, Pixal3D adds five files to TRELLIS.2's set, so without that set both come down together.
-    const parts = amd && part === 'pixal3d' && !isLocal('trellis') ? ['3d', 'pixal3d'] : [part];
-    const p = parts.length > 1 ? { title: parts.map(k => l.parts[k].title).join(' and '), gb: +parts.reduce((t, k) => t + l.parts[k].gb, 0).toFixed(1), licence: l.parts[part].licence } : l.parts[part];
+    const p = l.parts[part];
     const comfy = l.comfy && !l.comfy.installed && !['rig', 'motion'].includes(part);
     const gb = p.gb + (comfy ? l.comfy_gb : 0);
     const failed = (l.setup || []).find(x => ['failed', 'error'].includes(x.state) && (x.parts || []).includes(part));
@@ -378,7 +369,7 @@ export function mountToolbox(el, { dispatch, files, isWindow = false }) {
     return `<div class="note care">${icon('alert', 12)}Not on this PC yet: a free ${gb.toFixed(1)} GB download.</div>${noCard}
       <div class="kv tall"><span>${esc(p.title)}</span><b>${p.gb} GB · ${esc(p.licence)}</b></div>
       ${comfy ? `<div class="kv tall"><span>ComfyUI, which runs it</span><b>${l.comfy_gb} GB · GPL-3.0</b></div>` : ''}
-      <button class="go" data-a="engine-setup" data-v="${parts.join(',')}">Download and set up · ${gb.toFixed(1)} GB</button>
+      <button class="go" data-a="engine-setup" data-v="${part}">Download and set up · ${gb.toFixed(1)} GB</button>
       <div class="note">From GitHub and Hugging Face, checked after the download, into ${esc(l.dir)}. ${amd ? `Runs on this PC's AMD card through Vulkan.${part === '3d' ? ' Already have trellis.cpp? Ask Claude in chat to use its folder instead.' : ''}` : `Needs an NVIDIA graphics card${card}.`}${failed && failed.error ? ' The last try stopped: ' + esc(failed.error) : ''}</div>`;
   }
 
