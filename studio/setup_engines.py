@@ -3,10 +3,11 @@
 
     python setup_engines.py --list                          what each part is, its size and licence
     python setup_engines.py --dir C:/3DStudio --parts 3d,video
-    python setup_engines.py --vulkan --dir C:/3DStudio --parts 3d,pixal3d,pictures   (AMD cards)
+    python setup_engines.py --vulkan --dir C:/3DStudio --parts 3d,pictures   (AMD cards)
 
 Every file comes from its official page (a GitHub release or a Hugging Face model
-page) and is checked against the size and SHA-256 that page publishes. A download
+page) and is checked against the size and SHA-256 that page publishes; the two AMD
+programs are checked against the ones written down here. A download
 that breaks off carries on from where it stopped the next time. Progress is written
 to <dir>/setup-status.json, which Just Add Z reads to show it.
 """
@@ -14,10 +15,10 @@ import argparse
 import concurrent.futures as cf
 import fnmatch
 import hashlib
+import io
 import json
 import re
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -69,25 +70,27 @@ PARTS = {
 }
 
 # On AMD cards (--vulkan): trellis.cpp and stable-diffusion.cpp, which run the same models on Vulkan, with GGUF weights.
-# Each release is the one this studio was tested with; vulkan.py names the files it needs.
-TRELLIS_RELEASE = ("pwilkin/trellis.cpp", "v0.8.1", "trellis-vulkan-windows-x64.zip", "trellis.cpp")
-SD_RELEASE = ("leejet/stable-diffusion.cpp", "master-1206-baf0da0", "sd-master-baf0da0-bin-win-vulkan-x64.zip", "sd.cpp/bin")
+# Each release is the one this studio was tested with; vulkan.py names the files it needs. A release's files can be
+# replaced on its page, so the size and SHA-256 are pinned here (read 2026-12-23 from the files themselves): another
+# file is refused and nothing is unpacked. A new version means new numbers here.
+TRELLIS_RELEASE = {
+    "repo": "pwilkin/trellis.cpp", "tag": "v0.8.1", "asset": "trellis-vulkan-windows-x64.zip",
+    "folder": "trellis.cpp", "exe": "trellis-server.exe", "size": 14131887,
+    "sha256": "d6c70678635f5367f9aa93261e9310e7c0c327ca8395399cf2ef869ccc2e72ba",
+}
+SD_RELEASE = {
+    "repo": "leejet/stable-diffusion.cpp", "tag": "master-1206-baf0da0", "asset": "sd-master-baf0da0-bin-win-vulkan-x64.zip",
+    "folder": "sd.cpp/bin", "exe": "sd-cli.exe", "size": 32536919,
+    "sha256": "322e46235e71884fe15e1a0dc337fe86f101e714e3bc54afc17fee6632f55128",
+}
 TRELLIS_GGUF = ["dinov3.gguf", "birefnet.gguf", "ss_dec.gguf", "shape_dec.gguf", "tex_dec.gguf",
                 "ss_flow.gguf", "shape_flow_512.gguf", "shape_flow_1024.gguf", "tex_flow_512.gguf", "tex_flow_1024.gguf"]
-SHARED_GGUF = TRELLIS_GGUF[:5]  # the same bytes for TRELLIS.2 and Pixal3D, so Pixal3D needs them beside its own files
 VULKAN_PARTS = {
     "3d": {
         "title": "3D models: TRELLIS.2 on trellis.cpp (Vulkan)",
         "licence": "MIT; its picture reader, Meta DINOv3: DINOv3 License",
         "release": TRELLIS_RELEASE,
         "files": [("ilintar/trellis2-gguf", f, "trellis.cpp/models") for f in TRELLIS_GGUF],
-    },
-    "pixal3d": {
-        "title": "Pixal3D for trellis.cpp (one picture; adds five files to the 3D models)",
-        "licence": "MIT",
-        "shared": True,
-        "files": [("vegax87/Pixal3D", f"pixal3d_{f}.gguf", "trellis.cpp/models")
-                  for f in ("naf", "ss_flow", "shape_flow_512", "shape_flow_1024", "tex_flow_1024")],
     },
     "pictures": {
         "title": "Picture maker: FLUX.2 klein 4B on stable-diffusion.cpp (Vulkan)",
@@ -242,48 +245,34 @@ def write_model_paths(root):
 
 
 # ---------------------------------------------------------------- Vulkan programs (AMD cards)
-def release_job(root, release):
-    """(name, url, dest, size, sha256) for a GitHub release's zip, or None when its program is unpacked already."""
-    repo, tag, asset_name, folder = release
-    exe = "trellis-server.exe" if repo.endswith("trellis.cpp") else "sd-cli.exe"
-    if any(os.path.exists(os.path.join(root, folder, sub, exe)) for sub in ("", "release", "bin")):
-        set_file(asset_name, state="done", done=1, total=1)
+def release_job(root, r):
+    """(name, url, dest, size, sha256) for a pinned GitHub release's zip, or None when its program is unpacked already."""
+    name = r["asset"]
+    if any(os.path.exists(os.path.join(root, r["folder"], sub, r["exe"])) for sub in ("", "release", "bin")):
+        set_file(name, state="done", done=1, total=1)
         return None
-    rel = get_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
-    asset = next(a for a in rel["assets"] if a["name"] == asset_name)
-    digest = asset.get("digest") or ""
-    sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
-    return (asset_name, asset["browser_download_url"], os.path.join(root, "downloads", asset_name), asset["size"], sha)
+    url = f"https://github.com/{r['repo']}/releases/download/{r['tag']}/{name}"
+    return (name, url, os.path.join(root, "downloads", name), r["size"], r["sha256"])
 
 
-def unpack_release(root, release):
-    _, _, asset_name, folder = release
+def unpack_release(root, r):
+    """Unpacks a pinned zip. The bytes are read once and checked again here, so what is unpacked is what was pinned."""
+    asset_name = r["asset"]
     archive = os.path.join(root, "downloads", asset_name)
     if not os.path.exists(archive):
         return  # unpacked before
+    with open(archive, "rb") as f:
+        blob = f.read()
+    if hashlib.sha256(blob).hexdigest() != r["sha256"]:
+        os.remove(archive)
+        set_file(asset_name, state="error", error="checksum does not match; the file was removed")
+        raise IOError(f"{asset_name}: checksum does not match, so it was removed and nothing was unpacked")
     set_file(asset_name, state="unpacking")
     say(f"Unpacking {asset_name}...")
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(os.path.join(root, *folder.split("/")))
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        z.extractall(os.path.join(root, *r["folder"].split("/")))
     os.remove(archive)
     set_file(asset_name, state="done")
-
-
-def copy_shared(root, source):
-    """Pixal3D reads the five shared files from its own folder. When TRELLIS.2 lives in a trellis.cpp the person had
-    already, they are copied from there (about 3.5 GB of disk): the studio never writes into a folder it did not make."""
-    dest = os.path.join(root, "trellis.cpp", "models")
-    if not source or os.path.abspath(source) == os.path.abspath(dest):
-        return
-    for f in SHARED_GGUF:
-        target = os.path.join(dest, f)
-        if os.path.exists(target) and os.path.getsize(target) == os.path.getsize(os.path.join(source, f)):
-            continue
-        set_file(f + " (copy)", state="copying", done=0, total=os.path.getsize(os.path.join(source, f)))
-        say(f"Copying {f} from {source}")
-        shutil.copyfile(os.path.join(source, f), target + ".part")
-        os.replace(target + ".part", target)
-        set_file(f + " (copy)", state="done", done=os.path.getsize(target))
 
 
 # ---------------------------------------------------------------- auto-rig (SkinTokens)
@@ -506,7 +495,7 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--vulkan", action="store_true", help="the AMD parts: trellis.cpp and stable-diffusion.cpp")
-    ap.add_argument("--trellis-models", help="the models folder of a trellis.cpp the person already has (Pixal3D's shared files)")
+    ap.add_argument("--trellis-models", help="the models folder of a trellis.cpp the person already has, so its files are not downloaded again")
     a = ap.parse_args()
     if a.list:
         return listing(VULKAN_PARTS if a.vulkan else PARTS)
@@ -631,8 +620,6 @@ def main_vulkan(a):
                 say(f"done: {futures[fu]}")
         for r in releases:
             unpack_release(root, r)
-        if "pixal3d" in parts:
-            copy_shared(root, source)
         status["state"] = "done"
         say("All done.")
     except BaseException as e:

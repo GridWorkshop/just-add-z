@@ -3,11 +3,12 @@
 ComfyUI runs the free engines on CUDA, which only NVIDIA cards have. AMD cards have Vulkan, and
 two projects already run the same models on it, so this file only plugs them in:
 - trellis.cpp (github.com/pwilkin/trellis.cpp) makes a textured model from one picture with
-  TRELLIS.2 or Pixal3D. trellis-server stays running while it is used, like ComfyUI does.
+  TRELLIS.2. trellis-server stays running while it is used, like ComfyUI does.
 - stable-diffusion.cpp (github.com/leejet/stable-diffusion.cpp) draws a picture from words with
   FLUX.2 klein 4B, the same model the NVIDIA route uses.
 Bones (SkinTokens), motions from words (Kimodo) and effect videos (Wan 2.2) need CUDA and are
-not offered on AMD yet; Mixamo adds bones and animations for free.
+not offered on AMD yet; Mixamo adds bones and animations for free. Pixal3D is not offered there
+yet either: it has not been tested enough on AMD hardware.
 
 local.py hands over to this file when no NVIDIA card answers and Windows names an AMD card
 with a Vulkan driver. Nothing leaves this PC. Python standard library only.
@@ -31,11 +32,9 @@ WIN = os.name == "nt"
 PORT = int(os.environ.get("STUDIO_TRELLIS_PORT") or 8190)
 SERVER = f"http://127.0.0.1:{PORT}"
 
-# trellis.cpp keeps TRELLIS.2 and Pixal3D in one models folder; these five files are shared.
-SHARED = ["dinov3.gguf", "birefnet.gguf", "ss_dec.gguf", "shape_dec.gguf", "tex_dec.gguf"]
-TRELLIS_FILES = SHARED + ["ss_flow.gguf", "shape_flow_512.gguf", "shape_flow_1024.gguf", "tex_flow_512.gguf", "tex_flow_1024.gguf"]
-PIXAL3D_FILES = ["pixal3d_ss_flow.gguf", "pixal3d_shape_flow_512.gguf", "pixal3d_shape_flow_1024.gguf",
-                 "pixal3d_tex_flow_1024.gguf", "pixal3d_naf.gguf"]
+# What TRELLIS.2 needs in trellis.cpp's models folder.
+TRELLIS_FILES = ["dinov3.gguf", "birefnet.gguf", "ss_dec.gguf", "shape_dec.gguf", "tex_dec.gguf",
+                 "ss_flow.gguf", "shape_flow_512.gguf", "shape_flow_1024.gguf", "tex_flow_512.gguf", "tex_flow_1024.gguf"]
 # FLUX.2 klein 4B for stable-diffusion.cpp: quantised so that it fits an 8 GB card.
 SD_FILES = {"diffusion-model": "flux-2-klein-4b-Q4_0.gguf", "llm": "Qwen3-4B-Q4_K_M.gguf", "vae": "flux2-vae.safetensors"}
 
@@ -45,7 +44,6 @@ SD_FILES = {"diffusion-model": "flux-2-klein-4b-Q4_0.gguf", "llm": "Qwen3-4B-Q4_
 SETUP_PARTS = {
     "3d": {"title": "3D models: TRELLIS.2 on trellis.cpp (Vulkan)", "gb": 16.4, "makes": ["trellis"],
            "licence": "MIT (trellis.cpp and TRELLIS.2), except its picture reader, Meta DINOv3: DINOv3 License (no military or weapons use)"},
-    "pixal3d": {"title": "Pixal3D for trellis.cpp (adds to the 3D models)", "gb": 11.0, "makes": ["pixal3d"], "licence": "MIT"},
     "pictures": {"title": "Picture maker: FLUX.2 klein 4B on stable-diffusion.cpp (Vulkan)", "gb": 5.3, "makes": ["pictures"],
                  "licence": "Apache-2.0 (with its Qwen3 4B text reader); stable-diffusion.cpp: MIT"},
 }
@@ -57,17 +55,8 @@ UNAVAILABLE = {
               "Mixamo has ready-made animations for free.",
     "video": "Effect videos (Wan 2.2) are not available on AMD cards yet: they run in ComfyUI on CUDA, and a Vulkan route is not "
              "wired in yet. The effect sheets work on any card.",
+    "pixal3d": "Pixal3D is not available on AMD cards yet. Use TRELLIS.2 (engine: trellis) instead.",
 }
-# TRELLIS.2 is the model engine on AMD cards; Pixal3D is offered as experimental, for this reason.
-EXPERIMENTAL = {
-    "pixal3d": "Pixal3D is experimental on AMD cards: its camera estimate step (MoGe) is not ported to trellis.cpp yet, "
-               "so shapes can come out rotated or split.",
-}
-# trellis.cpp simplifies a model to its face budget only while texturing it. Pixal3D has no Draft (512) texture model,
-# so a Pixal3D Draft came out shape only with the full decoded mesh (1,253,064 triangles for a gauntlet on 2026-12-08).
-# So Pixal3D is not offered at Draft on AMD cards; Standard and High stay, still experimental.
-PIXAL3D_NO_DRAFT = ("Pixal3D has no Draft on AMD cards: trellis.cpp has no Draft texture model for it, so it came out "
-                    "without colours and with over a million triangles. Pick Standard or High, or TRELLIS.2 at Draft.")
 # Detail in the studio: geometry resolution and UV atlas (None: trellis.cpp's own, 1024 at 512 and 2048 at 1024).
 # High asks for a 4096 atlas; the atlas is baked on the processor, so it adds memory there, not on the card.
 DETAIL = {1024: (512, None), 2048: (1024, None), 4096: (1024, 4096)}
@@ -240,15 +229,6 @@ def _all_in(folder, files):
     return all(os.path.isfile(os.path.join(folder, f)) for f in files)
 
 
-def pixal3d_models():
-    """The folder with Pixal3D and the shared files: the trellis.cpp folder's own, else the studio's (the studio never
-    writes into a folder it did not make, so Pixal3D for someone else's install lands in its own folder)."""
-    for d in (trellis_models(), os.path.join(own_trellis(), "models")):
-        if _all_in(d, PIXAL3D_FILES + SHARED):
-            return d
-    return None
-
-
 def server_exe():
     return _exe(trellis_dir(), "trellis-server.exe" if WIN else "trellis-server")
 
@@ -264,11 +244,9 @@ def sd_cli():
 def has(key):
     if key == "trellis":
         return bool(server_exe()) and _all_in(trellis_models(), TRELLIS_FILES)
-    if key == "pixal3d":
-        return bool(server_exe()) and pixal3d_models() is not None
     if key == "pictures":
         return bool(sd_cli()) and _all_in(os.path.join(sd_dir(), "models"), SD_FILES.values())
-    return False  # four views, bones, motions and effect videos do not run on AMD yet
+    return False  # Pixal3D, four views, bones, motions and effect videos do not run on AMD yet
 
 
 def folder_problem(folder):
@@ -284,14 +262,13 @@ def folder_problem(folder):
     return None
 
 
-def setup_problem(engine):
-    """Why an engine is not ready, in one line (a chosen trellis.cpp folder that lost files says which)."""
+def setup_problem():
+    """Why TRELLIS.2 is not ready, in one line (a chosen trellis.cpp folder that lost files says which)."""
     chosen = _settings().get("trellis_cpp_dir")
     problem = folder_problem(trellis_dir()) if chosen else None
     if problem:
         return f"The trellis.cpp folder the studio uses is incomplete: {problem} Put the files back, or ask Claude in chat to use another folder."
-    what = "Pixal3D" if engine == "pixal3d" else "TRELLIS.2 (trellis.cpp)"
-    return f"{what} is not set up yet. Set it up in the Model tab (a free download), or ask Claude in chat."
+    return "TRELLIS.2 (trellis.cpp) is not set up yet. Set it up in the Model tab (a free download), or ask Claude in chat."
 
 
 def set_trellis_dir(folder):
@@ -307,7 +284,7 @@ def set_trellis_dir(folder):
         json.dump(d, f, indent=1)
     os.replace(tmp, local.SETTINGS)
     _seen.pop("dev", None)
-    return {"trellis_cpp_dir": folder, "trellis": has("trellis"), "pixal3d": has("pixal3d")}
+    return {"trellis_cpp_dir": folder, "trellis": has("trellis")}
 
 
 def status():
@@ -316,8 +293,7 @@ def status():
     if not c:
         return None
     return {"card": c, "device": vulkan_device(), "trellis_cpp_dir": trellis_dir(), "unavailable": UNAVAILABLE,
-            "minutes": EXPECT_MIN, "default": "trellis", "experimental": EXPERIMENTAL, "pixal3d_no_draft": PIXAL3D_NO_DRAFT,
-            "advice": card_advice(c["mb"])}
+            "minutes": EXPECT_MIN, "advice": card_advice(c["mb"])}
 
 
 # ---------------------------------------------------------------- trellis-server
@@ -349,10 +325,10 @@ def _log():
     return local._p("trellis-server.log")
 
 
-def ensure_server(job, set_, family, atlas):
-    """Starts trellis-server for one model family (it is chosen at launch), restarting it when the family or atlas changes."""
-    models = trellis_models() if family == "trellis" else pixal3d_models()
-    key = (family, models, atlas)
+def ensure_server(job, set_, atlas):
+    """Starts trellis-server with TRELLIS.2 (the model is chosen at launch), restarting it when the folder or atlas changes."""
+    models = trellis_models()
+    key = (models, atlas)
     with _srv_lock:
         p = _srv.get("proc")
         if p and p.poll() is None and _srv["key"] == key and server_up():
@@ -361,7 +337,7 @@ def ensure_server(job, set_, family, atlas):
         if server_up():
             raise local.LocalError(f"Another program already answers on port {PORT}. Close it, or set STUDIO_TRELLIS_PORT.")
         set_(step="Starting trellis.cpp on the graphics card", progress=2)
-        cmd = [server_exe(), "--host", "127.0.0.1", "--port", str(PORT), "--models", models, "--model", family,
+        cmd = [server_exe(), "--host", "127.0.0.1", "--port", str(PORT), "--models", models, "--model", "trellis",
                "--require-gpu", "--verbose"] + (["--atlas", str(atlas)] if atlas else [])
         flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if WIN else 0
         with open(_log(), "wb") as log:
@@ -461,25 +437,22 @@ def glb_faces(path):
 
 
 def generate(job, a, inbox, set_):
-    """One picture in, a textured GLB out, with TRELLIS.2 or Pixal3D in trellis.cpp."""
+    """One picture in, a textured GLB out, with TRELLIS.2 in trellis.cpp."""
     engine = a.get("engine") or "trellis"
-    if engine not in ("pixal3d", "trellis"):
-        raise local.LocalError(f"No model engine '{engine}' on AMD cards.")
+    if engine != "trellis":
+        raise local.LocalError(UNAVAILABLE.get(engine) or f"No model engine '{engine}' on AMD cards.")
     name = str(a.get("name") or "model")
     if not has(engine):
-        raise local.LocalError(setup_problem(engine))
+        raise local.LocalError(setup_problem())
     views = a.get("views") if isinstance(a.get("views"), dict) else {}
     images = a.get("images") or ([views.get("front") or next(iter(v for v in views.values() if v), None)] if views else [])
     image = images[0] if images else None
     if not image or not os.path.isfile(image):
         raise local.LocalError("No picture to make a model from.")
     res, atlas = detail(a.get("texture"))
-    if engine == "pixal3d" and res == 512:
-        raise local.LocalError(PIXAL3D_NO_DRAFT)
     seed = local._int(a.get("seed"), 0) or random.randint(1, 2 ** 31 - 1)
-    ensure_server(job, set_, engine, atlas)
+    ensure_server(job, set_, atlas)
     body, ctype = _multipart({"seed": seed, "resolution": res, "model": engine}, image)
-    label = "Pixal3D" if engine == "pixal3d" else "TRELLIS.2"
     # trellis.cpp answers the request only when the model is done: it runs in a thread while this one shows progress.
     log_start = os.path.getsize(_log()) if os.path.exists(_log()) else 0
     got = {}
@@ -512,7 +485,7 @@ def generate(job, a, inbox, set_):
         left = re.findall(r"~(\d+)s left", tail)  # the flow stages say how long they still need
         if left and int(left[-1]) >= 60:
             stage += f", about {int(left[-1]) // 60} min left in it"
-        set_(step=f"Making the model with {label} on the AMD card ({int(el // 60)}:{int(el % 60):02d}{stage})",
+        set_(step=f"Making the model with TRELLIS.2 on the AMD card ({int(el // 60)}:{int(el % 60):02d}{stage})",
              progress=round(5 + 90 * frac))
         time.sleep(2)
     if "glb" not in got or got["glb"][:4] != b"glTF":

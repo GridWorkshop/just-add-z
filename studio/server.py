@@ -592,7 +592,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/engine/trellis-dir":  # a trellis.cpp the person already has (AMD cards only)
                 if not engines.local.vulkan.active():
                     return self.send_json(400, {"error": "A trellis.cpp folder is only used on an AMD graphics card."})
-                return self.send_json(200, {"ok": True, **engines.local.vulkan.set_trellis_dir(self.read_json().get("dir"))})
+                a = self.read_json()
+                if a.get("approved") is not True:  # the studio then runs the programs in that folder
+                    return self.send_json(400, {"error": "Using a trellis.cpp folder needs the person's yes: the studio runs the programs in it."})
+                return self.send_json(200, {"ok": True, **engines.local.vulkan.set_trellis_dir(a.get("dir"))})
             if path == "/api/shutdown":
                 engines.local.stop_comfy()
                 engines.local.vulkan.stop_server()

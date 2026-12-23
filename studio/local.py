@@ -178,13 +178,16 @@ def start_setup(parts):
     """Starts setup_engines.py in the background (the person has seen the sizes and licences and said yes)."""
     if not CAN_INSTALL:
         raise ValueError(gpu_note() + " Nothing was downloaded.")
-    parts = [p for p in dict.fromkeys(str(x).lower().strip() for x in parts or []) if p in setup_parts()]
+    asked = list(dict.fromkeys(str(x).lower().strip() for x in parts or []))
+    if vulkan.active():
+        for p in asked:
+            if p in vulkan.UNAVAILABLE:
+                raise ValueError(vulkan.UNAVAILABLE[p])
+    parts = [p for p in asked if p in setup_parts()]
     if not parts:
         raise ValueError("Choose what to set up: " + ", ".join(setup_parts()))
     extra = []
     if vulkan.active():
-        if "pixal3d" in parts and "3d" not in parts and not vulkan.has("trellis"):
-            parts.insert(0, "3d")  # Pixal3D shares five files with TRELLIS.2
         extra = ["--vulkan", "--trellis-models", vulkan.trellis_models()]
     if setup_running():
         raise ValueError("A setup is already running.")
