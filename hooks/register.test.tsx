@@ -423,7 +423,6 @@ function newcomer(
   // What the server offers on an AMD card with Vulkan (studio/vulkan.py).
   const AMD_PARTS = {
     '3d': { title: '3D models: TRELLIS.2 on trellis.cpp (Vulkan)', gb: 16.4, licence: 'MIT', makes: ['trellis'] },
-    pixal3d: { title: 'Pixal3D for trellis.cpp', gb: 11, licence: 'MIT', makes: ['pixal3d'] },
     pictures: { title: 'Picture maker: FLUX.2 klein 4B on stable-diffusion.cpp (Vulkan)', gb: 5.3, licence: 'Apache-2.0', makes: ['pictures'] },
   }
   const none = { installed: false }
@@ -643,22 +642,22 @@ test("the studio tool's first answer says so when the setup questions were not a
   await clock.settle()
 })
 
-test('on an AMD card with Vulkan the engines question offers the Vulkan engines, and Pixal3D brings the 3D models with it', async ($, on) => {
+test('on an AMD card with Vulkan the engines question offers the Vulkan engines, and no Pixal3D', async ($, on) => {
   const seen = newcomer(on as never, {
     amd: true,
     otherCard: { name: 'AMD Radeon RX 6600', kind: 'amd', note: 'This PC has an AMD graphics card (AMD Radeon RX 6600). The free 3D model and picture engines run on it through Vulkan.' },
-    answers: { Engines: labels => labels.filter(l => l.startsWith('Pixal3D')).join(', '), Download: () => 'Download now', Tripo: () => 'No, free engines only', Exports: () => 'No copies', Codex: () => 'No' },
+    answers: { Engines: labels => labels.filter(l => l.startsWith('3D models')).join(', '), Download: () => 'Download now', Tripo: () => 'No, free engines only', Exports: () => 'No copies', Codex: () => 'No' },
   })
   await $.session.start({ cwd: 'C:/game', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: '3d', args: '' } as never)
   const engines = seen.asked.find(a => a.header === 'Engines')
   expect(engines?.question).toContain('AMD graphics card (AMD Radeon RX 6600, 8 GB) through Vulkan')
   expect(engines?.question).toContain('Mixamo')
-  expect(engines?.labels).toEqual(['3D models · 16.4 GB', 'Pixal3D (experimental on AMD) · 11 GB', 'Pictures from words · 5.3 GB'])
+  expect(engines?.labels).toEqual(['3D models · 16.4 GB', 'Pictures from words · 5.3 GB'])
   const download = seen.asked.find(a => a.header === 'Download')?.question ?? ''
-  expect(download).toContain('27.4 GB') // 16.4 + 11, and no ComfyUI
+  expect(download).toContain('16.4 GB') // and no ComfyUI
   expect(download).not.toContain('ComfyUI')
-  expect(JSON.parse(seen.posts.find(p => p.path === '/api/engine/setup')?.body ?? '{}').parts).toEqual(['3d', 'pixal3d'])
+  expect(JSON.parse(seen.posts.find(p => p.path === '/api/engine/setup')?.body ?? '{}').parts).toEqual(['3d'])
 })
 
 test('on an AMD card a trellis.cpp folder typed under Other is used in place, with no download', async ($, on) => {
@@ -668,7 +667,9 @@ test('on an AMD card a trellis.cpp folder typed under Other is used in place, wi
   })
   await $.session.start({ cwd: 'C:/game', surface: 'desktop', isInteractive: true })
   const ran = await $.command.run({ command: '3d', args: '' } as never)
-  expect(JSON.parse(seen.posts.find(p => p.path === '/api/engine/trellis-dir')?.body ?? '{}').dir).toBe('C:\\tools\\trellis_cpp')
+  const sent = JSON.parse(seen.posts.find(p => p.path === '/api/engine/trellis-dir')?.body ?? '{}')
+  expect(sent.dir).toBe('C:\\tools\\trellis_cpp')
+  expect(sent.approved).toBe(true) // typing the folder is the person's yes
   expect(seen.posts.some(p => p.path === '/api/engine/setup')).toBe(false)
   expect(String(ran.text ?? '')).toContain('uses the trellis.cpp in C:\\tools\\trellis_cpp')
 })
