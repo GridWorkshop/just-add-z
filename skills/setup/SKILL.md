@@ -94,7 +94,7 @@ were not answered. Ask one thing at a time, in plain words, and do what they ans
 
 1. **Engines.** Tell them what `engine_status` found, recommend from the table above, and ask
    which parts they want. Parts: `3d` (models), `rig` (bones), `motion`, `video`, `pictures`. On an
-   AMD card: `3d`, `pixal3d` and `pictures` (`engine_status` lists what this PC offers).
+   AMD card: `3d` and `pictures` (`engine_status` lists what this PC offers).
 2. **The download.** Call `engine_setup {parts: [...]}` without `approved`. It answers with the
    total size, each licence, the folder, and a warning if the card is missing or too small. Put
    all of that in front of the person. Only on their yes, call it again with `approved: true`.
@@ -106,31 +106,30 @@ were not answered. Ask one thing at a time, in plain words, and do what they ans
 The answer to a download or a paid step is theirs each time. An earlier yes does not cover the
 next one.
 
-## AMD cards
+## AMD cards (beta)
 
 When `engine_status` says the card is AMD with Vulkan, the studio runs what already has a Vulkan
-version: TRELLIS.2 and Pixal3D in trellis.cpp (models from one picture) and FLUX.2 klein in
-stable-diffusion.cpp (pictures from words). Say plainly what that means:
+version: TRELLIS.2 in trellis.cpp (models from one picture) and FLUX.2 klein in
+stable-diffusion.cpp (pictures from words). It is a beta, tested on one card (RX 6600, 8 GB): when
+something fails, suggest they report it at https://github.com/lurkar/just-add-z/issues. Say plainly
+what that means:
 
 - It is slow: a model takes about 30 minutes at Draft, 45 at Standard and 50 at High on an 8 GB card, with the
   graphics card busy. One picture only, no four views.
-- TRELLIS.2 (`trellis`) is the model engine to use there, and the studio's default on AMD.
-  Pixal3D is experimental on AMD: its camera estimate step (MoGe) is not ported to trellis.cpp
-  yet, so shapes can come out rotated or split. Offer it only as a second try, and say so.
-- Pixal3D has no Draft on AMD: trellis.cpp has no Draft texture model for it, so a Draft came out
-  without colours and with over a million triangles. The studio offers Pixal3D at Standard and High
-  only there (also untested on AMD hardware so far), and `set_engine` refuses Pixal3D with Draft.
-  For a quick first try on AMD, use TRELLIS.2 at Draft.
+- TRELLIS.2 (`trellis`) is the model engine there. For a quick first try, use it at Draft.
+- Pixal3D is not available on AMD yet: it has not been tested enough there. Do not offer it;
+  `set_engine`, `pipeline` and `engine_setup` refuse it and say so.
 - Card size: tested on 8 GB. With 6 to 8 GB, recommend Draft only (6 GB is borderline). Under 6 GB
   the engines are not recommended; say so before any download. `graphics_card` gives the size.
 - If an AMD card shows no Vulkan driver, the engines are not offered: they install the latest AMD
   Software: Adrenalin Edition driver from amd.com/support, restart the PC, then `/3d setup`.
-- Parts: `3d` (trellis.cpp and TRELLIS.2, 16.4 GB), `pixal3d` (11 GB more, needs `3d`),
-  `pictures` (5.3 GB). Ask with `engine_setup` as for any download.
+- Parts: `3d` (trellis.cpp and TRELLIS.2, 16.4 GB) and `pictures` (5.3 GB). Ask with
+  `engine_setup` as for any download.
 - If they already have trellis.cpp, ask for its folder (the one with `trellis-server.exe`, or the
   folder above it, with a `models` folder of the TRELLIS.2 GGUF files) and call
-  `engine_setup {trellis_dir: "<folder>"}`. Nothing downloads; the studio uses it in place and never
-  writes into it.
+  `engine_setup {trellis_dir: "<folder>"}`. Nothing downloads, but the studio then runs the programs
+  in that folder, so without `approved` it answers with what to ask. Only on the person's yes to that
+  folder, call it again with `approved: true`. The studio uses it in place and never writes into it.
 - Bones, motions from words and effect videos do not run on AMD yet. For bones and animations,
   Mixamo: the Rig tab's Mixamo choice explains the upload, and a rigged FBX dropped on the studio
   comes back in. `suggest` offers Mixamo animations that fit. Tripo also works on any PC.
