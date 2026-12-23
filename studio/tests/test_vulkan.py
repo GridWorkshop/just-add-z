@@ -6,11 +6,17 @@ import os
 import struct
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import local  # noqa: E402
+import server  # noqa: E402
+import setup_engines  # noqa: E402
 import vulkan  # noqa: E402
 
 # What trellis-cli prints on an RX 6600 when it is given a picture that does not exist.
@@ -65,11 +71,11 @@ class Card(unittest.TestCase):
     def test_on_amd_the_setup_offers_the_vulkan_parts_without_comfyui(self):
         patches = self.pc(other={"name": "AMD Radeon RX 6600", "kind": "amd"}) + [mock.patch.object(vulkan, "vulkan_device", return_value=None)]
         st = self.run_with(patches, local.status)
-        self.assertEqual(list(st["parts"]), ["3d", "pixal3d", "pictures"])
+        self.assertEqual(list(st["parts"]), ["3d", "pictures"])
         self.assertIsNone(st["comfy"])
         self.assertEqual(st["comfy_gb"], 0)
         self.assertIn("through Vulkan", st["gpu_note"])
-        self.assertEqual(set(st["vulkan"]["unavailable"]), {"rig", "motion", "video"})
+        self.assertEqual(set(st["vulkan"]["unavailable"]), {"rig", "motion", "video", "pixal3d"})
 
 
 class Choice(unittest.TestCase):
@@ -79,14 +85,26 @@ class Choice(unittest.TestCase):
         self.assertEqual(vulkan.detail(4096), (1024, 4096))  # high
         self.assertEqual(vulkan.detail(None), (1024, None))
 
-    def test_pixal3d_is_not_run_at_draft_on_amd(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(vulkan, "has", return_value=True),                 mock.patch.object(vulkan, "ensure_server") as start:
+    def test_pixal3d_is_not_run_or_downloaded_on_amd(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vulkan, "ensure_server") as start:
             pic = os.path.join(d, "front.png")
             open(pic, "wb").close()
             with self.assertRaises(local.LocalError) as e:
-                vulkan.generate({"id": "x"}, {"engine": "pixal3d", "images": [pic], "texture": 1024}, d, lambda **kw: None)
-            self.assertEqual(str(e.exception), vulkan.PIXAL3D_NO_DRAFT)
+                vulkan.generate({"id": "x"}, {"engine": "pixal3d", "images": [pic]}, d, lambda **kw: None)
+            self.assertEqual(str(e.exception), vulkan.UNAVAILABLE["pixal3d"])
             start.assert_not_called()  # refused before trellis-server starts
+        self.assertFalse(vulkan.has("pixal3d"))
+        with mock.patch.object(local, "CAN_INSTALL", True), mock.patch.object(local.subprocess, "Popen") as run:
+            for parts in (["pixal3d"], ["3d", "pixal3d"]):
+                with mock.patch.object(vulkan, "active", return_value=True), self.assertRaises(ValueError) as e:
+                    local.start_setup(parts)
+                self.assertEqual(str(e.exception), vulkan.UNAVAILABLE["pixal3d"])
+            run.assert_not_called()
+
+    def test_the_downloads_are_the_parts_the_person_was_asked_about(self):
+        self.assertEqual(set(vulkan.SETUP_PARTS), set(setup_engines.VULKAN_PARTS))
+        asked = {f for repo, f, folder in setup_engines.VULKAN_PARTS["3d"]["files"]}
+        self.assertEqual(asked, set(vulkan.TRELLIS_FILES))
 
     def test_the_stage_is_read_from_the_server_log(self):
         self.assertEqual(vulkan._stage("[1/6] preprocess\n...\n[3/6] shape"), (3, 6))
@@ -98,6 +116,72 @@ class Choice(unittest.TestCase):
                 with self.assertRaises(local.LocalError) as e:
                     fn({"id": "x"}, {}, ".", lambda **kw: None)
                 self.assertEqual(str(e.exception), vulkan.UNAVAILABLE[part])
+
+
+class OwnFolder(unittest.TestCase):
+    """The studio runs the programs in a trellis.cpp folder it is given, so the server wants the person's yes too."""
+
+    def post(self, body):
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/engine/trellis-dir", method="POST",
+                                         data=json.dumps(body).encode(), headers={"X-Studio": "1", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_a_folder_is_used_only_with_approved_true(self):
+        with mock.patch.object(vulkan, "active", return_value=True), \
+                mock.patch.object(vulkan, "set_trellis_dir", return_value={"trellis": True}) as use:
+            for body in ({"dir": "C:/x"}, {"dir": "C:/x", "approved": False}, {"dir": "C:/x", "approved": "true"}):
+                code, answer = self.post(body)
+                self.assertEqual(code, 400)
+                self.assertIn("needs the person's yes", answer["error"])
+            use.assert_not_called()
+            self.assertEqual(self.post({"dir": "C:/x", "approved": True})[0], 200)
+            use.assert_called_once_with("C:/x")
+
+
+class Pinned(unittest.TestCase):
+    """The two program zips are pinned by size and SHA-256; GitHub is not asked what they should be."""
+
+    def test_both_programs_are_pinned(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(setup_engines, "get_json") as ask:
+            for r in (setup_engines.TRELLIS_RELEASE, setup_engines.SD_RELEASE):
+                name, url, dest, size, sha = setup_engines.release_job(d, r)
+                self.assertEqual(url, f"https://github.com/{r['repo']}/releases/download/{r['tag']}/{name}")
+                self.assertRegex(sha, r"^[0-9a-f]{64}$")
+                self.assertGreater(size, 0)
+            ask.assert_not_called()
+
+    def test_another_file_is_removed_and_not_unpacked(self):
+        r = setup_engines.TRELLIS_RELEASE
+        with tempfile.TemporaryDirectory() as d:
+            archive = os.path.join(d, "downloads", r["asset"])
+            os.makedirs(os.path.dirname(archive))
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr(r["exe"], "not the program")
+            with self.assertRaises(IOError) as e:
+                setup_engines.unpack_release(d, r)
+            self.assertIn("checksum does not match", str(e.exception))
+            self.assertFalse(os.path.exists(archive))
+            self.assertFalse(os.path.exists(os.path.join(d, r["folder"])))
+
+    def test_the_pinned_file_is_unpacked(self):
+        with tempfile.TemporaryDirectory() as d:
+            archive = os.path.join(d, "downloads", "tool.zip")
+            os.makedirs(os.path.dirname(archive))
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("tool.exe", "the program")
+            setup_engines.unpack_release(d, {"asset": "tool.zip", "folder": "a/bin", "sha256": setup_engines.file_sha256(archive)})
+            self.assertTrue(os.path.exists(os.path.join(d, "a", "bin", "tool.exe")))
+            self.assertFalse(os.path.exists(archive))
 
 
 def tiny_glb(path, index_count):
@@ -152,7 +236,7 @@ class Robust(unittest.TestCase):
             problem = vulkan.folder_problem(d)
             self.assertIn("is missing dinov3.gguf, birefnet.gguf, ss_dec.gguf and 7 more", problem)
             with mock.patch.object(vulkan, "_settings", return_value={"trellis_cpp_dir": d}):
-                self.assertIn("incomplete", vulkan.setup_problem("trellis"))
+                self.assertIn("incomplete", vulkan.setup_problem())
             with self.assertRaises(ValueError):
                 vulkan.set_trellis_dir(d)
         self.assertIn("not there any more", vulkan.folder_problem(os.path.join(d, "gone")))
